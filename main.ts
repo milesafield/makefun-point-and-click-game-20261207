@@ -8,8 +8,8 @@
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 //
 // Grader rules this program obeys on purpose: /output is a mount the
-// program must never remove, rename or chmod — only the entries inside it
-// are cleared. Every file it leaves behind is mode 0644 and every
+// program must never remove, rename or chmod — only the entries it owns
+// inside it are cleared, and nothing else there is touched. Every file it
 // directory 0755, set explicitly, never left to the umask. The two runs
 // the grader makes must write identical bytes, so nothing here reads the
 // clock, the network or a random value.
@@ -33,12 +33,19 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 
-function clearInside(dir: string): void {
-  // Clear only the entries inside dir, never dir itself. A copied
-  // directory can be read-only, so make it writable before removing it.
-  for (const name of readdirSync(dir)) {
+function clearOwned(dir: string): void {
+  // Clear only the entries this program owns — game/, screenshots/ and
+  // dossier.json — never anything else in the output directory, and
+  // never the directory itself. A copied directory can be read-only,
+  // so make it writable before removing it.
+  for (const name of ['game', 'screenshots', 'dossier.json']) {
     const path = join(dir, name);
-    const st = lstatSync(path);
+    let st;
+    try {
+      st = lstatSync(path);
+    } catch {
+      continue;
+    }
     if (st.isDirectory()) {
       chmodSync(path, 0o755);
       rmSync(path, { recursive: true, force: true });
@@ -49,21 +56,22 @@ function clearInside(dir: string): void {
 }
 
 function setModes(dir: string): void {
-  // Every file 0644, every directory 0755, set explicitly.
+  // Every file 0644, every directory 0755, set explicitly — including
+  // dir itself, which a copy may have left read-only.
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
     const st = statSync(path);
     if (st.isDirectory()) {
       setModes(path);
-      chmodSync(path, 0o755);
     } else {
       chmodSync(path, 0o644);
     }
   }
+  chmodSync(dir, 0o755);
 }
 
 mkdirSync(out, { recursive: true });
-clearInside(out);
+clearOwned(out);
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) {
